@@ -109,7 +109,7 @@ async def main():
 
     # Get the absolute path to the MCP server script
     current_dir = os.path.dirname(os.path.abspath(__file__))
-    server_path = os.path.join(current_dir, "../MCP/mcp_math_server.py")
+    server_path = os.path.join(current_dir, "../mcp/mcp_math_server.py")
 
     client = MultiServerMCPClient(
         {

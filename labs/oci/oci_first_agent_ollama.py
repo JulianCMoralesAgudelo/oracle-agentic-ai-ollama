@@ -93,13 +93,17 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 # El modelo recibe las herramientas, pero su ejecución sigue siendo manual.
 model_with_tools = model.bind_tools(MATH_TOOLS)
 
-def run_agent(client, question: str):
+def run_agent(client, question: str, max_iterations: int = 10):
     print(f"🧑 User: {question}")
     print("-" * 50)
-    messages = [SystemMessage(content="For every arithmetic question, always use the appropriate mathematical tool. Never calculate arithmetic mentally or answer an arithmetic question without calling a tool. For division, always call divide, including when the denominator is zero."), HumanMessage(content=question)]
+    messages = [
+        SystemMessage(content="For every arithmetic question, always use the appropriate mathematical tool. Never calculate arithmetic mentally or answer an arithmetic question without calling a tool. For division, always call divide, including when the denominator is zero. Call only one mathematical tool at a time. Wait for its result before requesting the next operation."),
+        HumanMessage(content=question)
+    ]
     iteration = 0
+    execution_cache = {}
 
-    while True:
+    while iteration < max_iterations:
         iteration += 1
         response = client.invoke(messages)
         messages.append(response)
@@ -109,14 +113,30 @@ def run_agent(client, question: str):
             print(f"🤖 Agent: {response.content}")
             break
 
-        for tc in tool_calls:
-            tool = TOOL_DISPATCH.get(tc["name"])
-            if tool is None:
-                result = f"Error: Unknown tool {tc['name']}"
+        for index, tc in enumerate(tool_calls):
+            if index > 0:
+                result = "Tool call rejected: execute one tool at a time and request the next operation after receiving the previous result."
             else:
-                result = tool.invoke(tc["args"])
-            print(f"  🔧 Step {iteration}: {tc['name']}({tc['args']}) → {result}")
+                tool = TOOL_DISPATCH.get(tc["name"])
+                if tool is None:
+                    result = f"Error: Unknown tool {tc["name"]}"
+                else:
+                    cache_key = (tc["name"], json.dumps(tc["args"], sort_keys=True))
+                    if cache_key in execution_cache:
+                        result = execution_cache[cache_key]
+                        print(f"  ♻️ Cached result reused for {tc.get('name')}")
+                    else:
+                        try:
+                            validated_args = tool.args_schema.model_validate(tc["args"])
+                            result = tool.invoke(validated_args.model_dump())
+                        except Exception as exc:
+                            result = f"Tool execution error ({type(exc).__name__}): {exc}"
+                        execution_cache[cache_key] = result
+
+            print(f"  🔧 Step {iteration}: {tc["name"]}({tc["args"]}) → {result}")
             messages.append(ToolMessage(content=str(result), tool_call_id=tc["id"]))
+    else:
+        print(f"⚠️ Agent stopped: maximum of {max_iterations} iterations reached.")
 
     print("=" * 50)
     print()
